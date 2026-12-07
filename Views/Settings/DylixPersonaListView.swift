@@ -104,38 +104,19 @@ struct DylixPersonaListView: View {
                     .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
                 } else {
                     ForEach(filtered) { persona in
-                        // 显式标注类型：在 ForEach 的 ViewBuilder 里混着
-                        // Optional 比较时，类型检查器会超时（实测 Release 报
-                        // "unable to type-check this expression in reasonable time"）。
-                        let selected: Bool = store.matchingMode != "auto" && (store.activeID == persona.id)
-                        let activeModelID: String? = store.enabled ? effective?.id : nil
-                        let active: Bool = activeModelID == persona.id
-                        // 推荐需要当前全局模型；本列表页没有模型上下文，因此不标记
-                        // 推荐项（原版在 cellForRow 里用 connection[@"model"] 计算）。
-                        let recommended = false
-                        DylixPersonaRowCard(persona: persona, selected: selected, active: active, recommended: recommended,
-                                            onSelect: { select(persona, selected: selected) },
-                                            onEdit: { editingPersona = persona })
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) { personaToDelete = persona } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                                Button { togglePin(persona) } label: {
-                                    Label(persona.pinned ? "取消置顶" : "置顶",
-                                          systemImage: persona.pinned ? "pin.slash" : "pin.fill")
-                                }
-                                .tint(.gray)
-                            }
-                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                if persona.isBuiltin {
-                                    Button { personaToReset = persona } label: {
-                                        Label("恢复原文", systemImage: "arrow.counterclockwise")
-                                    }
-                                }
-                            }
+                        DylixPersonaListRow(
+                            persona: persona,
+                            selected: store.matchingMode != "auto" && store.activeID == persona.id,
+                            active: store.enabled && effective?.id == persona.id,
+                            onSelect: {
+                                select(persona,
+                                       selected: store.matchingMode != "auto" && store.activeID == persona.id)
+                            },
+                            onEdit: { editingPersona = persona },
+                            onDelete: { personaToDelete = persona },
+                            onTogglePin: { togglePin(persona) },
+                            onReset: { personaToReset = persona }
+                        )
                     }
                 }
             } header: {
@@ -296,6 +277,48 @@ struct DylixPersonaStateCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: DylixTheme.utilityRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// One row in the persona list: card plus its list styling and swipe actions.
+///
+/// Kept as its own view so the enclosing `ForEach` body stays small; inlining
+/// the two conditional swipe-action builders made the Swift type checker time
+/// out on Release builds ("unable to type-check this expression in reasonable
+/// time").
+private struct DylixPersonaListRow: View {
+    let persona: DylixPersona
+    let selected: Bool
+    let active: Bool
+    let onSelect: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+    let onTogglePin: () -> Void
+    let onReset: () -> Void
+
+    var body: some View {
+        DylixPersonaRowCard(persona: persona, selected: selected, active: active,
+                            recommended: false, onSelect: onSelect, onEdit: onEdit)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(role: .destructive, action: onDelete) {
+                    Label("删除", systemImage: "trash")
+                }
+                Button(action: onTogglePin) {
+                    Label(persona.pinned ? "取消置顶" : "置顶",
+                          systemImage: persona.pinned ? "pin.slash" : "pin.fill")
+                }
+                .tint(.gray)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if persona.isBuiltin {
+                    Button(action: onReset) {
+                        Label("恢复原文", systemImage: "arrow.counterclockwise")
+                    }
+                }
+            }
     }
 }
 
