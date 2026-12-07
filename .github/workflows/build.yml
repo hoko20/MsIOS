@@ -99,9 +99,18 @@ jobs:
             -clonedSourcePackagesDirPath build/spm | tee build-resolve.log
 
       - name: Build app (Release, unsigned)
+        env:
+          NSUnbufferedIO: "YES"
         run: |
           set -o pipefail
+          set +e
           mkdir -p build
+          sysctl -n hw.memsize hw.ncpu || true
+          df -h / /Users/runner || true
+          # Release defaults to whole-module Swift compilation: one swiftc
+          # process for ~500 files is what gets OOM-killed on a 3-core/7 GB
+          # hosted runner (the log just stops mid-compile). Single-file mode
+          # plus a small -jobs count keeps peak memory bounded.
           xcodebuild build \
             -project Dylix.xcodeproj \
             -scheme Dylix \
@@ -110,6 +119,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/dd \
             -clonedSourcePackagesDirPath build/spm \
+            -jobs 2 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -117,7 +127,12 @@ jobs:
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_COMPILATION_MODE=singlefile \
             | tee build/xcodebuild.log
+          code=${PIPESTATUS[0]}
+          echo "xcodebuild exit code: $code"
+          df -h / || true
+          exit "$code"
 
       - name: Package unsigned IPA
         run: |
