@@ -104,8 +104,12 @@ struct DylixPersonaListView: View {
                     .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
                 } else {
                     ForEach(filtered) { persona in
-                        let selected = store.matchingMode != "auto" && store.activeID == persona.id
-                        let active = store.enabled && effective?.id == persona.id
+                        // 显式标注类型：在 ForEach 的 ViewBuilder 里混着
+                        // Optional 比较时，类型检查器会超时（实测 Release 报
+                        // "unable to type-check this expression in reasonable time"）。
+                        let selected: Bool = store.matchingMode != "auto" && (store.activeID == persona.id)
+                        let activeModelID: String? = store.enabled ? effective?.id : nil
+                        let active: Bool = activeModelID == persona.id
                         // 推荐需要当前全局模型；本列表页没有模型上下文，因此不标记
                         // 推荐项（原版在 cellForRow 里用 connection[@"model"] 计算）。
                         let recommended = false
