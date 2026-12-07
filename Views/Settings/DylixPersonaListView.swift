@@ -106,16 +106,10 @@ struct DylixPersonaListView: View {
                     ForEach(filtered) { persona in
                         DylixPersonaListRow(
                             persona: persona,
-                            selected: store.matchingMode != "auto" && store.activeID == persona.id,
-                            active: store.enabled && effective?.id == persona.id,
-                            onSelect: {
-                                select(persona,
-                                       selected: store.matchingMode != "auto" && store.activeID == persona.id)
-                            },
-                            onEdit: { editingPersona = persona },
-                            onDelete: { personaToDelete = persona },
-                            onTogglePin: { togglePin(persona) },
-                            onReset: { personaToReset = persona }
+                            editingPersona: $editingPersona,
+                            personaToDelete: $personaToDelete,
+                            personaToReset: $personaToReset,
+                            errorMessage: $errorMessage
                         )
                     }
                 }
@@ -287,38 +281,68 @@ struct DylixPersonaStateCard: View {
 /// out on Release builds ("unable to type-check this expression in reasonable
 /// time").
 private struct DylixPersonaListRow: View {
+    @ObservedObject private var store = DylixPersonaStore.shared
+
     let persona: DylixPersona
-    let selected: Bool
-    let active: Bool
-    let onSelect: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-    let onTogglePin: () -> Void
-    let onReset: () -> Void
+    @Binding var editingPersona: DylixPersona?
+    @Binding var personaToDelete: DylixPersona?
+    @Binding var personaToReset: DylixPersona?
+    @Binding var errorMessage: String?
+
+    private var selected: Bool { store.matchingMode != "auto" && store.activeID == persona.id }
+    private var active: Bool { store.enabled && store.effective(forModel: nil)?.id == persona.id }
 
     var body: some View {
+        card
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { trailingActions }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) { leadingActions }
+    }
+
+    private var card: some View {
         DylixPersonaRowCard(persona: persona, selected: selected, active: active,
-                            recommended: false, onSelect: onSelect, onEdit: onEdit)
+                            recommended: false, onSelect: select, onEdit: { editingPersona = persona })
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(role: .destructive, action: onDelete) {
-                    Label("删除", systemImage: "trash")
-                }
-                Button(action: onTogglePin) {
-                    Label(persona.pinned ? "取消置顶" : "置顶",
-                          systemImage: persona.pinned ? "pin.slash" : "pin.fill")
-                }
-                .tint(.gray)
+    }
+
+    @ViewBuilder
+    private var trailingActions: some View {
+        Button(role: .destructive) { personaToDelete = persona } label: {
+            Label("删除", systemImage: "trash")
+        }
+        Button { togglePin() } label: {
+            Label(persona.pinned ? "取消置顶" : "置顶",
+                  systemImage: persona.pinned ? "pin.slash" : "pin.fill")
+        }
+        .tint(.gray)
+    }
+
+    @ViewBuilder
+    private var leadingActions: some View {
+        if persona.isBuiltin {
+            Button { personaToReset = persona } label: {
+                Label("恢复原文", systemImage: "arrow.counterclockwise")
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                if persona.isBuiltin {
-                    Button(action: onReset) {
-                        Label("恢复原文", systemImage: "arrow.counterclockwise")
-                    }
-                }
+        }
+    }
+
+    private func select() {
+        if store.matchingMode == "auto" {
+            if let error = store.setMatchingMode("manual") {
+                errorMessage = error.localizedDescription
+                return
             }
+        }
+        if let error = store.activateOnly(selected ? nil : persona.id) {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func togglePin() {
+        if let error = store.setPinned(!persona.pinned, id: persona.id) {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 
