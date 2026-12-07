@@ -1,0 +1,4 @@
+# DylixResources/iSH/developer-tools.tar is a 134-byte Git LFS pointer in this
+# tree (the 142 MB object is not redistributed). CI regenerates the real archive
+# with scripts/fetch_ish_packages.py before building, so no LFS filter is
+# declared here - a clean checkout must not depend on an LFS server.

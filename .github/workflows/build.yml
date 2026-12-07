@@ -1,0 +1,152 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Dylix (Release, unsigned)
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks
+          python3 --version
+          uname -m
+
+      - name: Install host build dependencies
+        run: |
+          set -eux
+          brew install meson ninja lld cmake
+          echo "DYLIX_LLD=$(brew --prefix lld)/bin/ld.lld" >> "$GITHUB_ENV"
+          echo "PATH=$(brew --prefix lld)/bin:$PATH" >> "$GITHUB_ENV"
+          "$(brew --prefix lld)/bin/ld.lld" --version
+
+      # MAC-GENERATED.md items 3/4/6/7: iSH headers + static libs, libgit2,
+      # REipa classdump. Device slice only - the IPA is arm64 iphoneos.
+      - name: Build generated static libraries (iSH / libgit2 / classdump)
+        run: |
+          set -eux
+          python3 scripts/build_ish.py --headers-only
+          python3 scripts/build_ish.py --platform device
+          python3 scripts/build_git.py --platform device
+          rustup target add aarch64-apple-ios
+          python3 scripts/build_classdump.py --platform device
+
+      # developer-tools.tar is stored in this tree as a 134-byte Git LFS
+      # pointer (the 142 MB object is not redistributed), so regenerate the
+      # real archive deterministically from the official Alpine repos.
+      - name: Restore developer-tools.tar
+        run: |
+          set -eux
+          if [ ! -s DylixResources/iSH/developer-tools.tar ] || [ "$(head -c 7 DylixResources/iSH/developer-tools.tar)" = "version" ]; then
+            python3 scripts/fetch_ish_packages.py
+          fi
+          ls -l DylixResources/iSH/developer-tools.tar
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path(".")
+          tar = root / "DylixResources/iSH/developer-tools.tar"
+          digest = hashlib.sha256(tar.read_bytes()).hexdigest()
+          pinned = json.loads((root / "DylixResources/DownloadResources.json").read_text(encoding="utf-8"))
+          expected = next(i["sha256"] for i in pinned if i["id"] == "developer-tools")
+          print("developer-tools.tar", tar.stat().st_size, "bytes", digest)
+          print("pinned" if digest == expected else "WARNING: digest differs from pinned", expected)
+          PY
+
+      - name: Generate SDK resource manifests
+        run: |
+          set -eux
+          python3 scripts/mac/08b-sdk-manifests.py
+          ls -l build/sdk-bundle
+
+      - name: Preflight build inputs
+        run: |
+          set -eux
+          for f in build/ish/device/libish.a build/ish/device/libish_emu.a \
+                   build/ish/device/libfakefs.a build/ish/device/libish_rootfs.a \
+                   build/git-device/libgit2.a \
+                   build/classdump-device/libtweakforge_classdump.a \
+                   build/sdk-bundle/SDKResource.plist build/sdk-bundle/SDK26Resource.plist; do
+            test -s "$f" || { echo "MISSING $f"; exit 1; }
+            echo "OK $f"
+          done
+
+      - name: Resolve Swift packages
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project Dylix.xcodeproj -scheme Dylix \
+            -clonedSourcePackagesDirPath build/spm | tee build-resolve.log
+
+      - name: Build app (Release, unsigned)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project Dylix.xcodeproj \
+            -scheme Dylix \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            -clonedSourcePackagesDirPath build/spm \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA
+        run: |
+          set -eux
+          APP="build/dd/Build/Products/Release-iphoneos/Dylix.app"
+          test -d "$APP"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent build/Payload/Dylix.app "MsIOS-Dylix-unsigned.ipa"
+          mkdir -p build/ipa && mv MsIOS-Dylix-unsigned.ipa build/ipa/
+          ls -lh build/ipa
+          du -sh build/ipa/MsIOS-Dylix-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MsIOS-Dylix-unsigned-ipa
+          path: build/ipa/MsIOS-Dylix-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build/xcodebuild.log
+            build-resolve.log
+          if-no-files-found: ignore
+          retention-days: 7
