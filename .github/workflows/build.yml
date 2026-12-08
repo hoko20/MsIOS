@@ -155,9 +155,16 @@ jobs:
           fi
           rm -rf build/Payload
           mkdir -p build/Payload
-          cp -R "$APP" build/Payload/
-          /usr/bin/ditto -c -k --sequesterRsrc --keepParent build/Payload/Dylix.app "MsIOS-Dylix-unsigned.ipa"
+          cp -R "$APP" build/Payload/Dylix.app
+          # An IPA must contain the app under Payload/: ditto is run from build/
+          # on "Payload" so the archive records Payload/Dylix.app, not Dylix.app.
+          ( cd build && /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload ../MsIOS-Dylix-unsigned.ipa )
           mkdir -p build/ipa && mv MsIOS-Dylix-unsigned.ipa build/ipa/
+          unzip -l build/ipa/MsIOS-Dylix-unsigned.ipa | head -5
+          unzip -l build/ipa/MsIOS-Dylix-unsigned.ipa | grep -q "Payload/Dylix.app/Info.plist" \
+            || { echo "::error::IPA is missing Payload/Dylix.app"; exit 1; }
+          unzip -l build/ipa/MsIOS-Dylix-unsigned.ipa | grep -q "Payload/Dylix.app/Dylix" \
+            || { echo "::error::IPA is missing the Dylix executable"; exit 1; }
           ls -lh build/ipa
           du -sh build/ipa/MsIOS-Dylix-unsigned.ipa
 
