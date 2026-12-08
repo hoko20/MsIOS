@@ -73,7 +73,12 @@ jobs:
           print("pinned" if digest == expected else "WARNING: digest differs from pinned", expected)
           PY
 
-      - name: Generate SDK resource manifests
+      # SDK.zip (iOS 16.4) is not redistributed: supply DylixResources/SDK and
+      # run scripts/mac/08-sdk.sh locally if you need it. The build no longer
+      # copies a missing SDK.zip; the pinned iOS 26.0 SDK is fetched here so the
+      # in-app compiler works offline, and the step stays green if that fetch
+      # fails (the app can download it from its tools screen).
+      - name: Prepare SDK bundle (manifests + iOS 26.0 SDK)
         run: |
           set -eux
           python3 scripts/mac/08b-sdk-manifests.py
@@ -139,6 +144,15 @@ jobs:
           set -eux
           APP="build/dd/Build/Products/Release-iphoneos/Dylix.app"
           test -d "$APP"
+          # SDK26.zip is not a project resource (it is optional at build time);
+          # copy the verified archive into the bundle so the packaged IPA ships
+          # with a working in-app compiler.
+          if [ -s build/sdk-bundle/SDK26.zip ]; then
+            cp build/sdk-bundle/SDK26.zip "$APP/SDK26.zip"
+            ls -l "$APP/SDK26.zip"
+          else
+            echo "SDK26.zip absent: the app will offer the in-app SDK download"
+          fi
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
